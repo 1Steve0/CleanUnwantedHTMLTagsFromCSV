@@ -136,10 +136,20 @@ def warn_if_non_csv_files(folder_path):
 # === Cleaning Routine ===
 def clean_html_from_csv(input_file, output_file):
     try:
-        df = pd.read_csv(input_file, dtype=str, keep_default_na=False)
+        # Try reading the CSV with UTF-8 encoding
+        try:
+            df = pd.read_csv(input_file, dtype=str, keep_default_na=False, encoding="utf-8")
+            encoding_used = "utf-8"
+        except UnicodeDecodeError:
+            # Fallback to Windows-1252 if UTF-8 fails
+            df = pd.read_csv(input_file, dtype=str, keep_default_na=False, encoding="windows-1252")
+            encoding_used = "windows-1252"
+
+        print(f"  {os.path.basename(input_file)} → loaded with {encoding_used}")
+
         df_cleaned = pd.DataFrame()
 
-        # Clean each column individually using chained map
+        # Clean each column individually
         for col in df.columns:
             df_cleaned[col] = df[col].map(lambda x: apply_custom_replacements(clean_html_preserving_tags(x)))
 
@@ -153,14 +163,38 @@ def clean_html_from_csv(input_file, output_file):
             if pd.api.types.is_datetime64_any_dtype(df[col]):
                 df_cleaned[col] = pd.to_datetime(df_cleaned[col], errors="coerce")
 
+        # Export cleaned CSV with UTF-8 BOM for Excel compatibility
         df_cleaned.to_csv(output_file, index=False, encoding="utf-8-sig")
+
     except Exception as e:
         print(f"❌ Error processing {os.path.basename(input_file)}: {e}")
+
+def validate_directories(base_path):
+    dirty_path = os.path.join(base_path, DIRTY_FOLDER)
+    cleaned_path = os.path.join(base_path, CLEANED_FOLDER)
+
+    if not os.path.isdir(dirty_path):
+        raise FileNotFoundError(f"Required folder '{DIRTY_FOLDER}' not found in {base_path}")
+
+    if os.path.exists(cleaned_path):
+        try:
+            shutil.rmtree(cleaned_path)
+            print(f"Deleted existing folder: {CLEANED_FOLDER}")
+        except PermissionError:
+            print(f"⚠️ Could not delete '{CLEANED_FOLDER}' — access denied. Please close any open files and try again.")
+            return None, None
+
+    os.makedirs(cleaned_path)
+    print(f"Created folder: {CLEANED_FOLDER}")
+
+    return dirty_path, cleaned_path
 
 # === Main Routine ===
 def main():
     base_path = get_current_path()
     dirty_path, cleaned_path = validate_directories(base_path)
+    if not dirty_path or not cleaned_path:
+        return  # Exit early if folder couldn't be reset
 
     warn_if_non_csv_files(dirty_path)
 
