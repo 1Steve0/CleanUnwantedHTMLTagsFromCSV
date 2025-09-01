@@ -16,15 +16,9 @@ def apply_custom_replacements(text):
     if not isinstance(text, str):
         return text
 
-    # print("RAW INPUT:", repr(text))
+    import quopri
 
-    try:
-        # Decode quoted-printable encoding (e.g. =E2=80=99 → ’)
-        text = quopri.decodestring(text).decode("utf-8", errors="replace")
-    except Exception:
-        pass
-    
-    # Decode quoted-printable artifacts
+    # Decode quoted-printable encoding
     try:
         text = quopri.decodestring(text).decode("utf-8", errors="replace")
     except Exception:
@@ -35,20 +29,45 @@ def apply_custom_replacements(text):
     text = text.replace("=\n", "")
 
     # Fix common misencoded characters using regex
-    text = re.sub(r"â€™", "’", text)  # right single quote
-    text = re.sub(r"â€œ", "“", text)  # left double quote
-    text = re.sub(r"â€ ", "”", text)  # right double quote
-    text = re.sub(r"â€“", "-", text)  # en-dash
-    text = re.sub(r"â€”", "—", text)  # em-dash
-    text = re.sub(r"â€¦", "…", text)  # ellipsis
-    text = re.sub(r"â€˜", "‘", text)  # left single quote
-    text = re.sub(r"Â ", " ", text)  # non-breaking space
-    text = re.sub(r"Ã©", "é", text)  # accented e
-    text = re.sub(r"�", "", text)    # unknown character
-    text = re.sub(r"\s*!\[EXT\]:\s*", "", text)  # Outlook external tag
+    text = re.sub(r"â€™", "’", text)
+    text = re.sub(r"â€œ", "“", text)
+    text = re.sub(r"â€ ", "”", text)
+    text = re.sub(r"â€“", "-", text)
+    text = re.sub(r"â€”", "—", text)
+    text = re.sub(r"â€¦", "…", text)
+    text = re.sub(r"â€˜", "‘", text)
+    text = re.sub(r"Â ", " ", text)
+    text = re.sub(r"Ã©", "é", text)
+    text = re.sub(r"�", "", text)  # unknown character
+    text = re.sub(r"\s*!\[EXT\]:\s*", "", text)
 
     # Remove bracketed URLs like [https://...]
     text = re.sub(r"\[\s*https?://[^\]]+\s*\]", "", text)
+
+    # === Trim corrupted banner block after Subject: ===
+    if "CGBANNERINDICATOR" in text:
+        subject_match = re.search(r"(Subject:.*?\n)", text, re.IGNORECASE | re.DOTALL)
+        banner_match = re.search(r"CGBANNERINDICATOR.*?(?:\?\s*\n|<[^>]*>|\[[^\]]*\]|\s*\n|$)",text,re.IGNORECASE | re.DOTALL)
+        if subject_match and banner_match:
+            subject_header = subject_match.group(1)
+            pre_subject = text[:subject_match.start()]
+            post_banner = text[banner_match.end():]
+            text = pre_subject + subject_header + post_banner.strip()
+
+    # === Trim all image blocks from the text eg whole line upto and finishing <"image-tracking-service">
+    text = re.sub(
+        r"^.*?image-tracking-service.*?>\s*",
+        "",
+        text,
+        flags=re.IGNORECASE | re.MULTILINE
+    )
+    # === Remove duplicated intro text ===
+    intro_cutoff = 400  # Adjust based on typical intro length
+    intro_snippet = text[:intro_cutoff].strip()
+    escaped_intro = re.escape(intro_snippet)
+    post_intro = text[intro_cutoff:]
+    post_intro = re.sub(rf"{escaped_intro}", "", post_intro, count=1, flags=re.IGNORECASE)
+    text = intro_snippet + "\n" + post_intro.strip()
 
     # Collapse spaces and tabs, preserve newlines
     text = re.sub(r"[ \t]+", " ", text)
@@ -60,8 +79,6 @@ def apply_custom_replacements(text):
 
     # Normalize Unicode
     text = unicodedata.normalize("NFKC", text)
-
-    # print("HTML CLEANED:", repr(text))
 
     return text.strip()
 
@@ -181,7 +198,7 @@ def validate_directories(base_path):
             shutil.rmtree(cleaned_path)
             print(f"Deleted existing folder: {CLEANED_FOLDER}")
         except PermissionError:
-            print(f"⚠️ Could not delete '{CLEANED_FOLDER}' — access denied. Please close any open files and try again.")
+            print(f"⚠️ Could not delete '{CLEANED_FOLDER}' — access denied. Please close any open files and delete this folder and try again.")
             return None, None
 
     os.makedirs(cleaned_path)
@@ -205,6 +222,8 @@ def main():
             output_file = os.path.join(cleaned_path, filename)
             clean_html_from_csv(input_file, output_file)
             print(f"  {filename} → converted")
+
+    input("\n✅ Cleaning complete. Press ENTER to exit...")
 
 if __name__ == "__main__":
     main()
